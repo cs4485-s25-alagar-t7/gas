@@ -2,6 +2,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import session from 'express-session';
 import mongoose from 'mongoose';
+import adminRouter from './controllers/admin.controller.js';
 import assignmentsRouter from './controllers/assignments.controller.js';
 import candidatesRouter from './controllers/candidates.controller.js';
 import professorsRouter from './controllers/professors.controller.js';
@@ -9,6 +10,19 @@ import sectionsRouter from './controllers/sections.controller.js';
 import authRoutes from './routes/authRoutes.js';
 
 export const app = express();
+
+const admin = process.env.MONGO_INITDB_ROOT_USERNAME || '';
+const pw = process.env.MONGO_INITDB_ROOT_PASSWORD || '';
+const authSource = process.env.MONGO_DB_AUTH_SOURCE || 'admin';
+
+if (process.env.NODE_ENV !== 'test') {
+  mongoose.connect(`mongodb://${admin}:${pw}@mongo:27017/gas?authSource=${authSource}`)
+    .then(() => console.log('✅ Connected to MongoDB'))
+    .catch((err: unknown) => {
+      console.error('❌ MongoDB connection error:', err);
+      process.exit(1);
+    });
+}
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -29,7 +43,7 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
 
 app.use(session({
   name: 'sessionId',
-  secret: process.env.SESSION_SECRET || 'your-secret-key',
+  secret: 'your-secret-key',
   resave: true,
   saveUninitialized: true,
   cookie: {
@@ -40,6 +54,7 @@ app.use(session({
   }
 }));
 
+app.use('/api/admin', adminRouter);
 app.use('/api/auth', authRoutes);
 app.use('/api/assignments', assignmentsRouter);
 app.use('/api/candidates', candidatesRouter);
@@ -51,21 +66,8 @@ app.get('/', (_req: Request, res: Response) => {
 });
 
 if (process.env.NODE_ENV !== 'test') {
-  const admin = process.env.MONGO_INITDB_ROOT_USERNAME || '';
-  const pw = process.env.MONGO_INITDB_ROOT_PASSWORD || '';
-  const authSource = process.env.MONGO_DB_AUTH_SOURCE || 'admin';
-
-  mongoose.connect(`mongodb://${admin}:${pw}@mongo:27017/gas?authSource=${authSource}`)
-    .then(() => console.log('✅ Connected to MongoDB'))
-    .catch((err: unknown) => {
-      console.error('❌ MongoDB connection error:', err);
-      process.exit(1);
-    });
-
   const PORT = 5000;
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on port ${PORT}`);
   });
 }
-
-export default app;

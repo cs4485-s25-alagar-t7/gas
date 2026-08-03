@@ -2,6 +2,17 @@ import { Types } from 'mongoose';
 
 export type SeniorityLevel = 'Freshman' | 'Sophomore' | 'Junior' | 'Senior' | 'Masters' | 'Doctorate';
 
+export interface TimeSlot {
+  day: string;
+  startTime: string;
+  endTime: string;
+}
+
+export interface PreferredCandidate {
+  netid: string;
+  rank: number;
+}
+
 export interface IInstructor {
   name: string;
   netid: string;
@@ -19,6 +30,7 @@ export interface CandidateDTO {
   seniority: SeniorityLevel;
   resume_keywords?: string[];
   semester: string;
+  class_schedule?: TimeSlot[];
   assignmentStatus?: boolean;
   course?: any;
 }
@@ -31,6 +43,8 @@ export interface SectionDTO {
   keywords?: string[];
   semester: string;
   num_required_graders: number;
+  meeting_times?: TimeSlot[];
+  preferred_candidates?: PreferredCandidate[];
   requested_candidate_UTDIDs?: string[];
   recommended_candidate_names?: string[];
 }
@@ -119,4 +133,6 @@ export interface WeightConfig {
   seniority: number;
   experience: number;
   keywords: number;
+  professor_preference: number;
+  enable_schedule_conflict_check?: boolean;
 }

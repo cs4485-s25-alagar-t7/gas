@@ -9,6 +9,7 @@ import CandidatesPage from "./components/CandidatesPage";
 import AssignmentsPage from "./components/AssignmentsPage";
 import ProfessorsPage from "./components/ProfessorsPage";
 import CreateSemester from "./components/CreateSemester";
+import AdminConfigPage from "./components/AdminConfigPage";
 
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
@@ -100,6 +101,7 @@ function App() {
               <Route path="candidates" element={<CandidatesPage />} />
               <Route path="professors" element={<ProfessorsPage />} />
               <Route path="create-semester" element={<CreateSemester />} />
+              <Route path="admin-config" element={<AdminConfigPage />} />
             </Route>
           </Routes>
         </SemesterProvider>

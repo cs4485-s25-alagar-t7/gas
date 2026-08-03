@@ -1,10 +1,32 @@
 import Assignment, { IAssignment, PopulatedAssignment } from '../models/Assignment.js';
 import Candidate, { ICandidate } from '../models/Candidate.js';
 import Section, { ISection } from '../models/Section.js';
+import AlgorithmConfig from '../models/AlgorithmConfig.js';
 import mongoose, { Types } from 'mongoose';
 import { AssignmentResponseDTO, WeightConfig } from '../types/domain.types.js';
+import { DEFAULT_WEIGHTS } from '../controllers/admin.controller.js';
+import { hasScheduleConflict, solveMaxWeightBipartiteMatching } from '../lib/matching.engine.js';
 
 export class AssignmentService {
+  static async getWeightsForSemester(semester: string): Promise<WeightConfig> {
+    try {
+      const config = await AlgorithmConfig.findOne({ semester });
+      if (config && config.weights) {
+        return {
+          gpa: config.weights.gpa ?? DEFAULT_WEIGHTS.gpa,
+          seniority: config.weights.seniority ?? DEFAULT_WEIGHTS.seniority,
+          experience: config.weights.experience ?? DEFAULT_WEIGHTS.experience,
+          keywords: config.weights.keywords ?? DEFAULT_WEIGHTS.keywords,
+          professor_preference: config.weights.professor_preference ?? DEFAULT_WEIGHTS.professor_preference,
+          enable_schedule_conflict_check: config.weights.enable_schedule_conflict_check ?? DEFAULT_WEIGHTS.enable_schedule_conflict_check,
+        };
+      }
+    } catch (err) {
+      console.error('Error fetching config weights:', err);
+    }
+    return DEFAULT_WEIGHTS;
+  }
+
   static async getAllAssignments(semester: string): Promise<AssignmentResponseDTO[]> {
     try {
       const assignments = await Assignment.find({ semester })
@@ -98,6 +120,12 @@ export class AssignmentService {
   }
 
   static calculateCandidateScore(candidate: ICandidate, section: ISection, weights: WeightConfig): number {
+    // 1. Schedule Conflict Check (if enabled)
+    if (weights.enable_schedule_conflict_check && hasScheduleConflict(candidate.class_schedule, section.meeting_times)) {
+      return -Infinity;
+    }
+
+    // 2. Keyword Matching
     const matchingKeywords = Array.isArray(section.keywords) && section.keywords.length > 0 && Array.isArray(candidate.resume_keywords)
       ? section.keywords.filter(keyword => candidate.resume_keywords!.includes(keyword))
       : [];
@@ -108,18 +136,28 @@ export class AssignmentService {
     const seniorityScore = this.getSeniorityScore(candidate.seniority);
     const experienceScore = candidate.previous_grader_experience ? 1 : 0;
 
-    const score = (candidate.gpa * weights.gpa) + 
-      (seniorityScore * weights.seniority) +
-      (experienceScore * weights.experience) + 
-      (matchingKeywordsRatio * weights.keywords);
+    // 3. Professor Preference Ranking
+    let profPrefScore = 0;
+    if (Array.isArray(section.preferred_candidates) && section.preferred_candidates.length > 0) {
+      const match = section.preferred_candidates.find(p => p.netid.toLowerCase() === candidate.netid.toLowerCase());
+      if (match) {
+        profPrefScore = (4 - Math.min(match.rank, 3)) / 3; // Rank 1 = 1.0, Rank 2 = 0.67, Rank 3 = 0.33
+      }
+    }
 
-    console.log(`Candidate ${candidate.name} (${candidate.netid}):`);
-    console.log(`  - GPA Score: ${candidate.gpa * weights.gpa}`);
-    console.log(`  - Seniority Score: ${seniorityScore * weights.seniority}`);
-    console.log(`  - Experience Score: ${experienceScore * weights.experience}`);
-    console.log(`  - Keywords Score: ${matchingKeywordsRatio * weights.keywords}`);
+    const score = (candidate.gpa * (weights.gpa || 0)) + 
+      (seniorityScore * (weights.seniority || 0)) +
+      (experienceScore * (weights.experience || 0)) + 
+      (matchingKeywordsRatio * (weights.keywords || 0)) +
+      (profPrefScore * (weights.professor_preference || 0));
+
+    console.log(`Candidate ${candidate.name} (${candidate.netid}) for section ${section.course_name}.${section.section_num}:`);
+    console.log(`  - GPA Score: ${candidate.gpa * (weights.gpa || 0)}`);
+    console.log(`  - Seniority Score: ${seniorityScore * (weights.seniority || 0)}`);
+    console.log(`  - Experience Score: ${experienceScore * (weights.experience || 0)}`);
+    console.log(`  - Keywords Score: ${matchingKeywordsRatio * (weights.keywords || 0)}`);
+    console.log(`  - Prof Pref Score: ${profPrefScore * (weights.professor_preference || 0)}`);
     console.log(`  - Total Score: ${score}`);
-    console.log(`  - Matching Keywords: ${matchingKeywords.join(', ')}`);
 
     return score;
   }
@@ -147,89 +185,27 @@ export class AssignmentService {
   ): Promise<IAssignment[]> {
     await Assignment.deleteMany({ course_section_id: sectionId, semester });
 
-    console.log('\n--- Starting assignment for section ---');
     const section = await Section.findById(sectionId).exec();
-    if (!section) {
-      console.error('Section not found:', sectionId);
-      throw new Error('Section not found');
-    }
-    console.log(`Processing section: ${section.course_name}.${section.section_num}`);
-    console.log(`Number of graders needed: ${section.num_required_graders}`);
+    if (!section) throw new Error('Section not found');
 
     const currentSemesterCandidates = await Candidate.find({ semester }).exec();
-    console.log('Total current semester candidates found:', currentSemesterCandidates.length);
+    const unassignedCandidates = currentSemesterCandidates.filter(c => !globallyAssignedCandidateIds.has(c._id.toString()));
 
-    let previousGraders: ICandidate[] = [];
-    let otherCandidates: ICandidate[] = currentSemesterCandidates;
-
-    if (importPreviousGraders) {
-      const prevSemester = this.previousSemester(semester);
-      if (prevSemester) {
-        console.log('Looking for graders from previous semester:', prevSemester);
-
-        const prevAssignments = await Assignment.find({ semester: prevSemester })
-          .populate<{ grader_id: ICandidate | null }>('grader_id')
-          .exec();
-
-        const prevGraderNetIds = new Set(
-          prevAssignments
-            .map(a => a.grader_id as unknown as ICandidate | null)
-            .filter((g): g is ICandidate => g !== null && g !== undefined && typeof g.netid === 'string')
-            .map(g => g.netid)
-        );
-
-        console.log('Previous semester grader netIDs:', Array.from(prevGraderNetIds));
-
-        previousGraders = currentSemesterCandidates.filter(c => prevGraderNetIds.has(c.netid));
-        otherCandidates = currentSemesterCandidates.filter(c => !prevGraderNetIds.has(c.netid));
-
-        console.log('Found previous graders in current semester:', previousGraders.length);
-        console.log('Other candidates:', otherCandidates.length);
-      }
-    }
-
-    const unassignedPreviousGraders = previousGraders.filter(candidate => 
-      !globallyAssignedCandidateIds.has(candidate._id.toString())
-    );
-    const unassignedOtherCandidates = otherCandidates.filter(candidate => 
-      !globallyAssignedCandidateIds.has(candidate._id.toString())
-    );
-
-    if (unassignedPreviousGraders.length + unassignedOtherCandidates.length === 0) {
-      console.log('No unassigned candidates available');
+    if (unassignedCandidates.length === 0) {
       throw new Error('No unassigned candidates found for this semester');
     }
 
-    const weights: WeightConfig = {
-      gpa: 0,
-      seniority: 0.2,
-      experience: 0.8,
-      keywords: 0.3
-    };
+    const weights = await this.getWeightsForSemester(semester);
 
-    let selectedAssignments: { candidate: ICandidate; score: number }[] = [];
-    if (importPreviousGraders && unassignedPreviousGraders.length > 0) {
-      console.log('Assigning previous graders first...');
-      const previousGraderAssignments = unassignedPreviousGraders.map(candidate => ({
-        candidate,
-        score: 2.0
-      }));
-      selectedAssignments = previousGraderAssignments.slice(0, section.num_required_graders);
-    }
-
-    if (selectedAssignments.length < section.num_required_graders) {
-      const remainingSlots = section.num_required_graders - selectedAssignments.length;
-      const otherAssignments = unassignedOtherCandidates.map(candidate => {
-        const score = this.calculateCandidateScore(candidate, section, weights);
-        return { candidate, score };
-      }).sort((a, b) => b.score - a.score)
-        .slice(0, remainingSlots);
-
-      selectedAssignments = [...selectedAssignments, ...otherAssignments];
-    }
+    const scored = unassignedCandidates.map(candidate => {
+      const score = this.calculateCandidateScore(candidate, section, weights);
+      return { candidate, score };
+    }).filter(item => item.score !== -Infinity)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, section.num_required_graders);
 
     const assignments: IAssignment[] = [];
-    for (const { candidate, score } of selectedAssignments) {
+    for (const { candidate, score } of scored) {
       const assignment = new Assignment({
         grader_id: candidate._id,
         course_section_id: section._id,
@@ -238,18 +214,13 @@ export class AssignmentService {
         manuallyAssigned: false,
         score
       });
-
-      try {
-        await assignment.save();
-        globallyAssignedCandidateIds.add(candidate._id.toString());
-        assignments.push(assignment);
-      } catch (error) {
-        console.error('Error saving assignment:', error);
-      }
+      await assignment.save();
+      globallyAssignedCandidateIds.add(candidate._id.toString());
+      assignments.push(assignment);
     }
 
-    const numToFill = section.num_required_graders - assignments.length;
-    for (let i = 0; i < numToFill; i++) {
+    const missing = section.num_required_graders - assignments.length;
+    for (let i = 0; i < missing; i++) {
       const assignment = new Assignment({
         grader_id: null,
         course_section_id: section._id,
@@ -258,12 +229,8 @@ export class AssignmentService {
         manuallyAssigned: false,
         score: 0
       });
-      try {
-        await assignment.save();
-        assignments.push(assignment);
-      } catch (error) {
-        console.error('Error saving unassigned assignment:', error);
-      }
+      await assignment.save();
+      assignments.push(assignment);
     }
 
     return assignments;
@@ -276,32 +243,81 @@ export class AssignmentService {
   }
 
   static async createAssignmentsForAllSections(semester: string, importPreviousGraders: boolean = false): Promise<IAssignment[]> {
-    console.log('\n=== Starting bulk assignment process ===');
-    const sections = await Section.find({ semester }).exec();
+    console.log('\n=== Starting Global Bipartite Optimal Matching process ===');
+    await Assignment.deleteMany({ semester });
 
+    const sections = await Section.find({ semester }).exec();
     if (!sections || sections.length === 0) {
       throw new Error('No sections found for this semester');
     }
 
-    const allAssignments: IAssignment[] = [];
-    const globallyAssignedCandidateIds = new Set<string>();
-    for (const section of sections) {
-      try {
-        const sectionAssignments = await this.createAssignmentsForSection(
-          section._id,
-          semester,
-          importPreviousGraders,
-          globallyAssignedCandidateIds
-        );
-        allAssignments.push(...sectionAssignments);
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        console.error(`Error assigning for section ${section.course_name}.${section.section_num}:`, msg);
+    const candidates = await Candidate.find({ semester }).exec();
+    if (!candidates || candidates.length === 0) {
+      throw new Error('No candidates found for this semester');
+    }
+
+    const weights = await this.getWeightsForSemester(semester);
+
+    // Track previous semester grader netIDs for carry-over bonus
+    const prevGraderNetIds = new Set<string>();
+    if (importPreviousGraders) {
+      const prevSemester = this.previousSemester(semester);
+      if (prevSemester) {
+        const prevAssignments = await Assignment.find({ semester: prevSemester }).populate<{ grader_id: ICandidate | null }>('grader_id');
+        prevAssignments.forEach(a => {
+          const grader = a.grader_id as unknown as ICandidate | null;
+          if (grader && grader.netid) prevGraderNetIds.add(grader.netid);
+        });
       }
     }
 
-    if (allAssignments.length === 0) {
-      throw new Error('No assignments could be created');
+    // Flatten section slots into single-assignment slots
+    interface SectionSlot {
+      section: ISection;
+      slotIndex: number;
+    }
+
+    const sectionSlots: SectionSlot[] = [];
+    sections.forEach(section => {
+      for (let i = 0; i < section.num_required_graders; i++) {
+        sectionSlots.push({ section, slotIndex: i });
+      }
+    });
+
+    // Build Weight Matrix S where S[i][j] is candidate j's match score for section slot i
+    const scoreMatrix: number[][] = sectionSlots.map(slot => {
+      return candidates.map(candidate => {
+        let score = this.calculateCandidateScore(candidate, slot.section, weights);
+        if (score !== -Infinity && importPreviousGraders && prevGraderNetIds.has(candidate.netid)) {
+          score += 2.0; // Carry-over bonus for previous graders
+        }
+        return score;
+      });
+    });
+
+    // Run Hungarian Algorithm for Global Optimal Assignment
+    const matching = solveMaxWeightBipartiteMatching(scoreMatrix);
+
+    const allAssignments: IAssignment[] = [];
+    for (let i = 0; i < sectionSlots.length; i++) {
+      const slot = sectionSlots[i];
+      const matchedCandIndex = matching[i];
+      const candidate = matchedCandIndex !== -1 ? candidates[matchedCandIndex] : null;
+      const rawScore = (matchedCandIndex !== -1 && scoreMatrix[i][matchedCandIndex] !== -Infinity)
+        ? scoreMatrix[i][matchedCandIndex]
+        : 0;
+
+      const assignment = new Assignment({
+        grader_id: candidate ? candidate._id : null,
+        course_section_id: slot.section._id,
+        status: 'pending',
+        semester,
+        manuallyAssigned: false,
+        score: rawScore
+      });
+
+      await assignment.save();
+      allAssignments.push(assignment);
     }
 
     return allAssignments;
@@ -414,17 +430,19 @@ export class AssignmentService {
     const unassignedCandidates = candidates.filter(c => !assignedCandidateIds.includes(String(c._id)));
     if (unassignedCandidates.length === 0) throw new Error("No unassigned candidates available");
 
-    const weights: WeightConfig = { gpa: 0, seniority: 0.2, experience: 0.8, keywords: 0.3 };
+    const weights = await this.getWeightsForSemester(semester);
     const scored = unassignedCandidates.map(candidate => {
       const score = this.calculateCandidateScore(candidate, section, weights);
       return { candidate, score };
-    });
+    }).filter(item => item.score !== -Infinity);
+
     scored.sort((a, b) => b.score - a.score);
     const best = scored[0];
     if (!best) throw new Error("No suitable candidate found");
 
     assignment.grader_id = best.candidate._id;
     assignment.manuallyAssigned = false;
+    assignment.score = best.score;
     await assignment.save();
     return assignment as unknown as IAssignment;
   }

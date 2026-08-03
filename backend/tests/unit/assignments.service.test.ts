@@ -50,7 +50,8 @@ describe('AssignmentService Unit Tests', () => {
       gpa: 0,
       seniority: 0.2,
       experience: 0.8,
-      keywords: 0.3
+      keywords: 0.3,
+      professor_preference: 0.5
     };
 
     it('calculates weighted score accurately', () => {
@@ -99,6 +100,57 @@ describe('AssignmentService Unit Tests', () => {
       // Expected: (3.2 * 0) + (0.25 * 0.2) + (0 * 0.8) + (0 * 0.3) = 0.05
       const score = AssignmentService.calculateCandidateScore(mockCandidate, mockSection, weights);
       expect(score).toBeCloseTo(0.05);
+    });
+
+    it('ignores schedule conflict when enable_schedule_conflict_check is false', () => {
+      const mockCandidate = {
+        name: 'Conflicting Candidate',
+        netid: 'cxc123456',
+        gpa: 3.5,
+        seniority: 'Senior',
+        previous_grader_experience: true,
+        class_schedule: [{ day: 'Monday', startTime: '10:00', endTime: '11:15' }]
+      } as any;
+
+      const mockSection = {
+        course_name: 'CS2336',
+        section_num: '001',
+        meeting_times: [{ day: 'Monday', startTime: '10:30', endTime: '11:45' }],
+        num_required_graders: 1
+      } as any;
+
+      const score = AssignmentService.calculateCandidateScore(mockCandidate, mockSection, {
+        ...weights,
+        enable_schedule_conflict_check: false
+      });
+
+      expect(score).toBeGreaterThan(0);
+      expect(score).not.toBe(-Infinity);
+    });
+
+    it('returns -Infinity for schedule conflict when enable_schedule_conflict_check is true', () => {
+      const mockCandidate = {
+        name: 'Conflicting Candidate',
+        netid: 'cxc123456',
+        gpa: 3.5,
+        seniority: 'Senior',
+        previous_grader_experience: true,
+        class_schedule: [{ day: 'Monday', startTime: '10:00', endTime: '11:15' }]
+      } as any;
+
+      const mockSection = {
+        course_name: 'CS2336',
+        section_num: '001',
+        meeting_times: [{ day: 'Monday', startTime: '10:30', endTime: '11:45' }],
+        num_required_graders: 1
+      } as any;
+
+      const score = AssignmentService.calculateCandidateScore(mockCandidate, mockSection, {
+        ...weights,
+        enable_schedule_conflict_check: true
+      });
+
+      expect(score).toBe(-Infinity);
     });
   });
 

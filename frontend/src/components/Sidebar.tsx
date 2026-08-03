@@ -7,6 +7,7 @@ import {
   FileText, 
   Users, 
   School,
+  Settings,
   LogOut 
 } from "lucide-react";
 
@@ -82,6 +83,15 @@ const Sidebar: React.FC<SidebarProps> = ({ onLogout }) => {
             >
               <School className="mr-2 h-5 w-5 flex-shrink-0" />
               Course Recommendation
+            </Button>
+
+            <Button
+              variant="ghost"
+              className="w-full justify-start text-white hover:bg-white/10 flex items-center pl-1"
+              onClick={() => handleClick("/admin-config")}
+            >
+              <Settings className="mr-2 h-5 w-5 flex-shrink-0" />
+              Algorithm Config
             </Button>
           </div>
         </nav>

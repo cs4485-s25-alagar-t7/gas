@@ -1,5 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
-import { SeniorityLevel } from '../types/domain.types.js';
+import { SeniorityLevel, TimeSlot } from '../types/domain.types.js';
 
 export interface ICandidate extends Document {
   _id: Types.ObjectId;
@@ -13,7 +13,14 @@ export interface ICandidate extends Document {
   seniority: SeniorityLevel;
   resume_keywords?: string[];
   semester: string;
+  class_schedule?: TimeSlot[];
 }
+
+const timeSlotSchema = new Schema<TimeSlot>({
+  day: { type: String, required: true },
+  startTime: { type: String, required: true },
+  endTime: { type: String, required: true }
+}, { _id: false });
 
 const candidateSchema = new Schema<ICandidate>({
   name: { type: String, required: true },
@@ -25,7 +32,8 @@ const candidateSchema = new Schema<ICandidate>({
   previous_grader_experience: { type: Boolean, default: false },
   seniority: { type: String, enum: ['Freshman', 'Sophomore', 'Junior', 'Senior', 'Masters', 'Doctorate'], required: true },
   resume_keywords: [{ type: String }],
-  semester: { type: String, required: true }
+  semester: { type: String, required: true },
+  class_schedule: [timeSlotSchema]
 });
 
 candidateSchema.index({ netid: 1, semester: 1 }, { unique: true });

@@ -7,9 +7,12 @@ const formatSemester = (season: string, year: string) => `${season} ${year}`;
 
 // Try to load from localStorage
 const getInitialSemesters = () => {
-  const stored = localStorage.getItem('createdSemesters');
-  if (stored) return JSON.parse(stored);
-  // Default to current year/season
+  try {
+    const stored = typeof window !== 'undefined' && window.localStorage ? localStorage.getItem('createdSemesters') : null;
+    if (stored) return JSON.parse(stored);
+  } catch (e) {
+    // Fallback if localStorage unavailable
+  }
   const now = new Date();
   const defaultYear = now.getFullYear().toString();
   return [formatSemester(SEASONS[0], defaultYear)];
@@ -79,7 +82,13 @@ export const SemesterProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Persist createdSemesters to localStorage
   useEffect(() => {
-    localStorage.setItem('createdSemesters', JSON.stringify(createdSemesters));
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        localStorage.setItem('createdSemesters', JSON.stringify(createdSemesters));
+      }
+    } catch (e) {
+      // Safe fallback
+    }
   }, [createdSemesters]);
 
   return (
