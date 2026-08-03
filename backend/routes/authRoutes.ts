@@ -13,6 +13,14 @@ router.post('/login', (req: Request, res: Response): void => {
     
     const { username, password } = req.body;
     console.log('Login attempt:', { username, password });
+
+    if (!username || !password) {
+        res.status(400).json({ 
+            success: false, 
+            message: 'Username and password are required' 
+        });
+        return;
+    }
     
     if (username === 'admin' && password === 'gasadmin') {
         req.session.isAuthenticated = true;

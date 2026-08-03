@@ -8,18 +8,7 @@ import professorsRouter from './controllers/professors.controller.js';
 import sectionsRouter from './controllers/sections.controller.js';
 import authRoutes from './routes/authRoutes.js';
 
-const app = express();
-
-const admin = process.env.MONGO_INITDB_ROOT_USERNAME || '';
-const pw = process.env.MONGO_INITDB_ROOT_PASSWORD || '';
-const authSource = process.env.MONGO_DB_AUTH_SOURCE || 'admin';
-
-mongoose.connect(`mongodb://${admin}:${pw}@mongo:27017/gas?authSource=${authSource}`)
-  .then(() => console.log('✅ Connected to MongoDB'))
-  .catch((err: unknown) => {
-    console.error('❌ MongoDB connection error:', err);
-    process.exit(1);
-  });
+export const app = express();
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -40,7 +29,7 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
 
 app.use(session({
   name: 'sessionId',
-  secret: 'your-secret-key',
+  secret: process.env.SESSION_SECRET || 'your-secret-key',
   resave: true,
   saveUninitialized: true,
   cookie: {
@@ -61,7 +50,22 @@ app.get('/', (_req: Request, res: Response) => {
   res.json({ status: 'Backend running', timestamp: new Date() });
 });
 
-const PORT = 5000;
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Server running on port ${PORT}`);
-});
+if (process.env.NODE_ENV !== 'test') {
+  const admin = process.env.MONGO_INITDB_ROOT_USERNAME || '';
+  const pw = process.env.MONGO_INITDB_ROOT_PASSWORD || '';
+  const authSource = process.env.MONGO_DB_AUTH_SOURCE || 'admin';
+
+  mongoose.connect(`mongodb://${admin}:${pw}@mongo:27017/gas?authSource=${authSource}`)
+    .then(() => console.log('✅ Connected to MongoDB'))
+    .catch((err: unknown) => {
+      console.error('❌ MongoDB connection error:', err);
+      process.exit(1);
+    });
+
+  const PORT = 5000;
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+}
+
+export default app;
