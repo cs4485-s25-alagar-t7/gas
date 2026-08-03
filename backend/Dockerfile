@@ -13,8 +13,11 @@ RUN npm install
 # Copy the rest of the application files
 COPY . .
 
+# Build TypeScript
+RUN npm run build
+
 # Expose port 5000
 EXPOSE 5000
 
 # Start the application
-CMD ["node", "server.js"]
+CMD ["npm", "start"]
